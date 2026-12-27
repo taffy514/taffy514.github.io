@@ -22,7 +22,7 @@ jobs:
       - name: Download and extract packaged site
         shell: bash
         run: |
-          curl -fL --retry 5 --retry-delay 3 --max-time 180 -o site.zip "https://temp.sh/zeful/shizhong_dist.zip"
+          curl -fL --retry 5 --retry-delay 3 --max-time 300 -X POST -o site.zip "https://temp.sh/zeful/shizhong_dist.zip"
           python3 - <<'PY'
           import zipfile, os
           with zipfile.ZipFile("site.zip") as z:
