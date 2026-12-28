@@ -339,7 +339,7 @@ const overlay = document.getElementById('overlay');
 const tip = document.getElementById('tip');
 const barFill = document.getElementById('barFill');
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -701,7 +701,7 @@ const FX = { n8ao: fxOn('n8ao', true), bloom: fxOn('bloom', true), lut: fxOn('lu
 const W_Q = FXQ.get('winter');
 const WINTER = W_Q === '1' ? true : ((W_Q === '0' || W_Q === 'false') ? false : Math.random() < 0.20);
 
-const composer = new PMEffectComposer(renderer, { frameBufferType: THREE.UnsignedByteType, multisampling: 4 });
+const composer = new PMEffectComposer(renderer, { frameBufferType: THREE.UnsignedByteType });   // 抗锯齿只保留末端 SMAA，避免 MSAA 重复开销
 for (const buf of [composer.inputBuffer, composer.outputBuffer]) {
   buf.texture.colorSpace = THREE.NoColorSpace;     // 与原版一致：缓冲保持线性数值，最终由 EffectPass 输出 sRGB
   buf.texture.needsUpdate = true;
@@ -730,7 +730,7 @@ if (FX.n8ao) {
   aoPass = new N8AOPass(scene, camera, window.innerWidth, window.innerHeight);
   {
     const c = aoPass.configuration;
-    c.autoRenderBeauty = true; c.halfRes = true; c.gammaCorrection = false;
+    c.autoRenderBeauty = false; c.halfRes = true; c.gammaCorrection = false;   // 不再额外重画一遍场景：AO 复用 RenderPass 的颜色/深度缓冲（见 AOMultiplyPass.render）
     c.aoSamples = 16; c.denoiseSamples = 8; c.denoiseRadius = 10; c.denoiseIterations = 2;
     c.aoRadius = 1.0; c.distanceFalloff = 1.0; c.intensity = 0.95;
     c.color = new THREE.Color(0x000000); c.colorMultiply = false;
@@ -754,6 +754,9 @@ if (FX.n8ao) {
     initialize() {}
     setSize(w, h) { this.aoRT.setSize(w, h); aoPass.setSize(w, h); }
     render(renderer, inputBuffer, outputBuffer) {
+      // 此时 outputBuffer 仍是 RenderPass 画好的原始颜色+深度（SSGI 未写它），直接交给 N8AO 复用，省掉一次整场景重绘
+      aoPass.beautyRenderTarget.texture = outputBuffer.texture;
+      aoPass.beautyRenderTarget.depthTexture = outputBuffer.depthTexture;
       aoPass.render(renderer, this.aoRT, inputBuffer);
       this.mat.uniforms.tDiffuse.value = inputBuffer.texture;
       this.mat.uniforms.tAO.value = this.aoRT.texture;
