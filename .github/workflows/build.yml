@@ -1,4 +1,4 @@
-name: Build and publish Shizhong Youji site
+name: Patch published site
 
 on:
   push:
@@ -13,66 +13,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  patch:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download and extract packaged site
+      - uses: actions/checkout@v4
+      - name: Apply performance optimization to index.html
         shell: bash
         run: |
-          curl -fL --retry 5 --retry-delay 3 --max-time 300 -X POST -o site.zip "https://temp.sh/zeful/shizhong_dist.zip"
           python3 - <<'PY'
-          import zipfile, os
-          with zipfile.ZipFile("site.zip") as z:
-              names = z.namelist()
-              if "index.html" not in names:
-                  raise RuntimeError("index.html missing in archive")
-              z.extractall("_site")
-          idx = open("_site/index.html", encoding="utf-8").read()
-          if "ccm-html-header" in idx or "data-inspector-id" in idx or "<base " in idx:
-              raise RuntimeError("archive index still contains platform wrapper")
-          total = 0
-          count = 0
-          for root, dirs, files in os.walk("_site"):
-              for f in files:
-                  p = os.path.join(root, f)
-                  size = os.path.getsize(p)
-                  if size == 0:
-                      raise RuntimeError(f"empty file: {p}")
-                  total += size
-                  count += 1
-          print("files:", count, "total MB:", round(total / 1048576, 2))
-          for ref in [
-              "assets/campus_web.glb",
-              "assets/npc.glb",
-              "assets/rapier.es.js",
-              "assets/fonts/shizhong_kuaile.woff2",
-              "assets/lightmap_corrA.webp",
-              "assets/lm_bld_Blk36.webp",
-              "assets/music/rudong.mp3",
-              "assets/faces/face_a.png",
-              "assets/symbols/sym_bolt.png",
-          ]:
-              p = os.path.join("_site", ref)
-              if not os.path.exists(p) or os.path.getsize(p) == 0:
-                  raise RuntimeError(f"missing required asset: {ref}")
-          print("archive check OK")
+          import sys
+          p = "index.html"
+          s = open(p, encoding="utf-8").read()
+          if "aoPass.beautyRenderTarget.texture = outputBuffer.texture" in s:
+              print("Already optimized; nothing to do")
+              sys.exit(0)
+          reps = [
+            ("const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });",
+             "const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });"),
+            ("const composer = new PMEffectComposer(renderer, { frameBufferType: THREE.UnsignedByteType, multisampling: 4 });",
+             "const composer = new PMEffectComposer(renderer, { frameBufferType: THREE.UnsignedByteType });   // 抗锯齿只保留末端 SMAA，避免 MSAA 重复开销"),
+            ("c.autoRenderBeauty = true; c.halfRes = true; c.gammaCorrection = false;",
+             "c.autoRenderBeauty = false; c.halfRes = true; c.gammaCorrection = false;   // 不再额外重画一遍场景：AO 复用 RenderPass 的颜色/深度缓冲（见 AOMultiplyPass.render）"),
+            ("\n      aoPass.render(renderer, this.aoRT, inputBuffer);\n      this.mat.uniforms.tDiffuse.value = inputBuffer.texture;",
+             "\n      // 此时 outputBuffer 仍是 RenderPass 画好的原始颜色+深度（SSGI 未写它），直接交给 N8AO 复用，省掉一次整场景重绘\n      aoPass.beautyRenderTarget.texture = outputBuffer.texture;\n      aoPass.beautyRenderTarget.depthTexture = outputBuffer.depthTexture;\n      aoPass.render(renderer, this.aoRT, inputBuffer);\n      this.mat.uniforms.tDiffuse.value = inputBuffer.texture;"),
+          ]
+          for old, new in reps:
+              n = s.count(old)
+              if n != 1:
+                  raise RuntimeError(f"expected 1 occurrence, got {n}: {old[:60]!r}")
+              s = s.replace(old, new)
+          open(p, "w", encoding="utf-8", newline="\n").write(s)
+          print("patched index.html", len(s))
           PY
-          rm -f site.zip
-
-      - name: Commit built site to main
+      - name: Commit optimized site
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cp -a _site/. .
-          rm -rf _site
-          git add -A
+          git add index.html
           if git diff --cached --quiet; then
-            echo "No site changes to commit"
+            echo "No changes"
           else
-            git commit -m "Publish built site [skip ci]"
+            git commit -m "Publish optimized renderer [skip ci]"
             git push origin HEAD:main
           fi
